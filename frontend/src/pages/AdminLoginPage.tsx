@@ -2,6 +2,7 @@ import { FormEvent, useState } from "react";
 import { ArrowRight, Eye, EyeOff, KeyRound, LoaderCircle, ShieldCheck } from "lucide-react";
 import { loginAdmin, type AdminSession } from "../api/client";
 import { AppHeader } from "../components/AppHeader";
+import { useServer } from "../context/ServerContext";
 import { readableError } from "../utils/errors";
 
 type Props = {
@@ -10,7 +11,8 @@ type Props = {
 };
 
 export function AdminLoginPage({ navigate, onAuthenticated }: Props) {
-  const [email, setEmail] = useState("admin@faceverify.local");
+  const { summary } = useServer();
+  const [email, setEmail] = useState(summary?.admin_demo_credentials === false ? "" : "admin@faceverify.local");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,11 +39,12 @@ export function AdminLoginPage({ navigate, onAuthenticated }: Props) {
           <span className="context-icon"><ShieldCheck size={28} /></span>
           <p className="eyebrow text-mint">Administrator access</p>
           <h1>Manage who can authenticate.</h1>
-          <p>Enroll a member’s identity and face template, control active access, and review each login outcome from one private console.</p>
+          <p>Enroll a member’s identity and face template, control active access, review every login outcome, and seal the audit trail on-chain from one private console.</p>
           <ul className="context-list">
             <li><span>01</span> Register member details and consent</li>
             <li><span>02</span> Capture exactly one face</li>
             <li><span>03</span> Activate face-based login</li>
+            <li><span>04</span> Anchor the audit ledger on the blockchain</li>
           </ul>
         </section>
 
@@ -73,11 +76,19 @@ export function AdminLoginPage({ navigate, onAuthenticated }: Props) {
               {busy ? "Signing in…" : "Enter admin portal"}
             </button>
           </form>
-          <div className="demo-credentials">
-            <p>Default local credentials</p>
-            <span><code>admin@faceverify.local</code><code>admin123</code></span>
-            <small>Change the configured password hash before sharing this environment.</small>
-          </div>
+          {summary?.admin_demo_credentials ? (
+            <div className="demo-credentials">
+              <p>Default local credentials</p>
+              <span><code>admin@faceverify.local</code><code>admin123</code></span>
+              <small>Set ADMIN_PASSWORD before sharing this environment.</small>
+            </div>
+          ) : (
+            <div className="demo-credentials">
+              <p>Just exploring?</p>
+              <small>The admin console is private on this server. Visitors can try the full sign-in flow with a free demo ID instead.</small>
+              <button type="button" className="text-action mt-3" onClick={() => navigate("/demo")}>Create a demo ID</button>
+            </div>
+          )}
         </section>
       </main>
     </div>
