@@ -1,6 +1,8 @@
-# Free Render instances sleep after 15 minutes without traffic. This pings the
-# app so it stays warm. GitHub runs schedules on a best-effort basis (delays are
-# common), so an external uptime monitor is recommended as the primary pinger.
+# Opt-in keep-warm ping for hosts that sleep idle apps but let pings wake them
+# (for example Render's free tier). It does nothing until you set the repository
+# variable APP_URL (Settings → Secrets and variables → Actions → Variables).
+# Leave APP_URL unset on hosts with a monthly hour budget (e.g. SnapDeploy free),
+# where staying awake would use up the hours.
 name: Keep alive
 
 on:
@@ -10,12 +12,13 @@ on:
 
 jobs:
   ping:
+    if: ${{ vars.APP_URL != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Ping health endpoint
         env:
-          APP_URL: ${{ vars.APP_URL || 'https://etherface.onrender.com' }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
           for attempt in 1 2 3 4 5 6; do
             if curl -fsS --max-time 60 "$APP_URL/health"; then exit 0; fi
