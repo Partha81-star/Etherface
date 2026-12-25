@@ -87,31 +87,35 @@ Open http://localhost:8000. This starts the app container and a Hardhat node.
 
 ## Deployment (free)
 
-The production setup costs nothing and keeps the prototype ready to use:
+The whole stack runs on free tiers. One Docker image serves both the UI and the
+API, so any host that builds a Dockerfile from GitHub works.
 
-| Piece | Service | Why |
+| Piece | Service | Notes |
 | --- | --- | --- |
-| App (API + UI) | **Render** free web service, Docker | Builds straight from GitHub on every push. |
-| Database | **Neon** free Postgres | Render's free disk is wiped on restart. Neon keeps members and the ledger. |
-| Keep-warm | **cron-job.org** or UptimeRobot + GitHub Actions | Free Render instances sleep after 15 idle minutes. A 10-minute ping keeps them awake (750 free hours/month covers one service). |
-| Static UI (optional) | **Vercel** | Instant page loads. `/api/*` is proxied to Render via `frontend/vercel.json`. |
+| Database | **Neon** free Postgres (no card) | Hosts wipe free disks on restart; Neon keeps members and the ledger. |
+| App, no card | **SnapDeploy** free container | 512 MB, sleeps after 15 idle minutes, wakes on the next page visit (about a minute). 100 awake hours/month. |
+| App, with a card | **Render** free web service | 512 MB, 750 hours/month. New accounts may be asked for a card. |
+
+### No-card setup (Neon + SnapDeploy)
+
+1. **Neon:** sign in at [neon.tech](https://neon.tech) with GitHub, create a project
+   (region: Singapore or nearest), click **Connect** and copy the connection string
+   (`postgresql://…?sslmode=require`).
+2. **SnapDeploy:** sign in at [snapdeploy.dev](https://snapdeploy.dev) with GitHub,
+   click **+ Deploy → GitHub repository**, pick this repository and the `master`
+   branch. On the environment-variables screen set `DATABASE_URL` to the Neon string
+   and `ADMIN_PASSWORD` to a password of your choice, then **Deploy**. The root
+   `Dockerfile` is used as-is and every push redeploys.
+3. Do **not** add a keep-alive ping on SnapDeploy: it would use up the monthly hours.
+
+### Render setup (needs a card on some accounts)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Partha81-star/Etherface)
 
-### One-time setup
-
-1. **Neon:** sign in at [neon.tech](https://neon.tech) with GitHub, create a project
-   (region: Singapore or nearest), and copy the connection string
-   (`postgresql://…?sslmode=require`).
-2. **Render:** sign in at [render.com](https://render.com) with GitHub, then choose
-   **New → Blueprint** and select this repository. When prompted, paste the Neon
-   string into `DATABASE_URL` and choose an `ADMIN_PASSWORD`. Deploy.
-3. **Keep-alive:** create a free monitor at [cron-job.org](https://cron-job.org) or
-   [UptimeRobot](https://uptimerobot.com) for `https://<your-app>.onrender.com/health`
-   every 10 minutes. The `keep-alive` GitHub workflow is a backup. Set the repository
-   variable `APP_URL` if your Render URL differs from `https://etherface.onrender.com`.
-4. **Vercel (optional):** if the Render URL differs, update the two rewrite
-   destinations in `frontend/vercel.json`.
+Use the button (it reads `render.yaml`), paste the Neon string into `DATABASE_URL`
+and choose an `ADMIN_PASSWORD`. To keep the instance warm, set the repository
+variable `APP_URL` to your Render URL; the `keep-alive` workflow then pings
+`/health` every 10 minutes.
 
 ### Permanent on-chain anchors (optional)
 
