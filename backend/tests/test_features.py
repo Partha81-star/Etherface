@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 from app import access_api, demo_api
+from app.chain_service import reset_chain_service
 from app.config import normalize_database_url
 from app.database import SessionLocal, engine_options
 from app.face_service import FaceResult, estimate_yaw, evaluate_head_turn
@@ -268,6 +269,29 @@ def test_ledger_detects_tampering_and_anchors_on_chain(monkeypatch) -> None:
         restored = client.post("/api/admin/ledger/verify", headers=headers).json()
         assert restored["integrity"]["valid"] is True
         assert restored["anchors"][0]["status"] == "verified"
+
+
+def test_anchor_from_an_earlier_embedded_chain_session_is_not_reported_missing(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        access_api, "encode_face_with_box", lambda _payload, **_kwargs: face(0.0, seed=8)
+    )
+    with TestClient(app) as client:
+        headers = admin_headers(client)
+        enroll(client, headers, "SESSION-01", "session@example.test")
+        anchored = client.post("/api/admin/ledger/anchor", headers=headers)
+        assert anchored.status_code == 201, anchored.text
+        sequence = anchored.json()["ledger_sequence"]
+
+        # A restarted app (or a woken free container) gets a fresh embedded EVM
+        # with the same chain id and contract address but no earlier transactions.
+        reset_chain_service()
+        verified = client.post("/api/admin/ledger/verify", headers=headers).json()
+        assert verified["integrity"]["valid"] is True
+        result = next(a for a in verified["anchors"] if a["ledger_sequence"] == sequence)
+        assert result["status"] == "unavailable", result
+        assert "resets on restart" in result["detail"]
 
 
 def test_event_hash_is_deterministic() -> None:

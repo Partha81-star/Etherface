@@ -278,6 +278,17 @@ class ChainService:
             metadata_uri=metadata_uri,
         )
 
+    def has_transaction(self, tx_hash: str) -> bool:
+        """Whether the connected chain knows this transaction."""
+        with self.lock:
+            try:
+                self.web3.eth.get_transaction(tx_hash)
+            except TransactionNotFound:
+                return False
+            except (OSError, ValueError) as exc:
+                raise ChainServiceError(f"Could not read from the blockchain: {exc}") from exc
+        return True
+
 
 def _embedded_web3() -> Web3:
     try:

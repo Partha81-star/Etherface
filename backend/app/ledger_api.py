@@ -76,6 +76,11 @@ def _check_anchor(anchor: ChainAnchor, hashes: dict[int, str]) -> tuple[str, str
             service.chain_id == anchor.chain_id
             and service.contract_address.lower() == anchor.contract_address.lower()
         )
+        if same_chain and service.mode == "embedded":
+            # A restarted embedded EVM comes back with the same chain id and
+            # contract address but none of its earlier transactions, so an old
+            # anchor would otherwise look like it vanished from the chain.
+            same_chain = service.has_transaction(anchor.tx_hash)
         if not same_chain:
             return (
                 "unavailable",
