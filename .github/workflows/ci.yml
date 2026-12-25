@@ -97,11 +97,25 @@ jobs:
       - run: npm test
 
   docker:
-    name: Docker image smoke test
-    runs-on: ubuntu-latest
+    name: Docker image smoke test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     needs: [backend, frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          # SnapDeploy builds and runs images on ARM64.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+      - name: Dockerfile stays within two build stages
+        run: |
+          stages=$(grep -ciE '^FROM ' Dockerfile)
+          echo "Build stages: $stages"
+          test "$stages" -le 2
       - uses: docker/setup-buildx-action@v3
       - name: Build image
         uses: docker/build-push-action@v6
@@ -109,11 +123,12 @@ jobs:
           context: .
           load: true
           tags: etherface:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
       - name: Run container
+        # The same auto settings SnapDeploy picks up from .env.example.
         run: |
-          docker run -d --name etherface -p 8000:8000 -e DEMO_MODE=1 -e CHAIN_MODE=embedded etherface:ci
+          docker run -d --name etherface -p 8000:8000 -e DEMO_MODE=1 -e CHAIN_MODE=auto -e FACE_BACKEND=auto etherface:ci
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8000/health; then break; fi
             sleep 2
