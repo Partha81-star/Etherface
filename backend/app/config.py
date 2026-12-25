@@ -106,8 +106,12 @@ def get_settings() -> Settings:
     password_hash, uses_default = _admin_password_hash()
 
     return Settings(
+        # A host may pass an empty DATABASE_URL when the field is left blank;
+        # fall back to the image's writable SQLite path instead of crashing.
         database_url=normalize_database_url(
-            os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./face_verify.db")
+            (os.getenv("DATABASE_URL") or "").strip()
+            or (os.getenv("DEFAULT_DATABASE_URL") or "").strip()
+            or "sqlite+aiosqlite:///./face_verify.db"
         ),
         rpc_url=os.getenv("RPC_URL", "http://127.0.0.1:8545"),
         private_key=os.getenv("PRIVATE_KEY") or None,

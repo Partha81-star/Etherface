@@ -32,6 +32,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FACE_MODEL_DIR=/app/models \
     STATIC_DIR=/app/static \
     DATABASE_URL=sqlite+aiosqlite:////data/etherface.db \
+    DEFAULT_DATABASE_URL=sqlite+aiosqlite:////data/etherface.db \
     OMP_NUM_THREADS=2 \
     PORT=8000
 
