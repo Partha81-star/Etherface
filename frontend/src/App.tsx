@@ -6,14 +6,20 @@ import {
   type AdminSession,
   type FaceAuthentication,
 } from "./api/client";
+import { ServerBanner } from "./components/ServerBanner";
+import { ServerProvider } from "./context/ServerContext";
+import { ToastProvider } from "./context/ToastContext";
 import { useRoute } from "./hooks/useRoute";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage";
 import { AdminLoginPage } from "./pages/AdminLoginPage";
+import { DemoPage } from "./pages/DemoPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
 import { PortalHome } from "./pages/PortalHome";
 import { UserAccountPage } from "./pages/UserAccountPage";
 import { UserLoginPage } from "./pages/UserLoginPage";
+import { clearAuthResult, storeAuthResult } from "./utils/session";
 
-export default function App() {
+function Routes() {
   const { path, navigate } = useRoute();
   const [adminToken, setAdminToken] = useState<string | null>(() => sessionStorage.getItem(ADMIN_TOKEN_KEY));
   const [memberToken, setMemberToken] = useState<string | null>(() => sessionStorage.getItem(MEMBER_TOKEN_KEY));
@@ -26,6 +32,7 @@ export default function App() {
 
   const memberAuthenticated = useCallback((session: FaceAuthentication) => {
     sessionStorage.setItem(MEMBER_TOKEN_KEY, session.access_token);
+    storeAuthResult(session);
     setMemberToken(session.access_token);
     navigate("/account");
   }, [navigate]);
@@ -41,28 +48,41 @@ export default function App() {
   const logoutMember = useCallback(() => {
     const token = sessionStorage.getItem(MEMBER_TOKEN_KEY);
     sessionStorage.removeItem(MEMBER_TOKEN_KEY);
+    clearAuthResult();
     setMemberToken(null);
     navigate("/login", true);
     if (token) void logoutSession(token).catch(() => undefined);
   }, [navigate]);
 
-  if (path === "/login") {
-    return <UserLoginPage navigate={navigate} onAuthenticated={memberAuthenticated} />;
+  const route = path.replace(/\/+$/, "") || "/";
+  switch (route) {
+    case "/":
+      return <PortalHome navigate={navigate} />;
+    case "/demo":
+      return <DemoPage navigate={navigate} />;
+    case "/login":
+      return <UserLoginPage navigate={navigate} onAuthenticated={memberAuthenticated} />;
+    case "/account":
+      return memberToken
+        ? <UserAccountPage token={memberToken} navigate={navigate} onLogout={logoutMember} />
+        : <UserLoginPage navigate={navigate} onAuthenticated={memberAuthenticated} />;
+    case "/admin":
+    case "/admin/dashboard":
+      return adminToken
+        ? <AdminDashboardPage token={adminToken} navigate={navigate} onLogout={logoutAdmin} />
+        : <AdminLoginPage navigate={navigate} onAuthenticated={adminAuthenticated} />;
+    default:
+      return <NotFoundPage navigate={navigate} />;
   }
-  if (path === "/account") {
-    return memberToken
-      ? <UserAccountPage token={memberToken} navigate={navigate} onLogout={logoutMember} />
-      : <UserLoginPage navigate={navigate} onAuthenticated={memberAuthenticated} />;
-  }
-  if (path === "/admin/dashboard") {
-    return adminToken
-      ? <AdminDashboardPage token={adminToken} navigate={navigate} onLogout={logoutAdmin} />
-      : <AdminLoginPage navigate={navigate} onAuthenticated={adminAuthenticated} />;
-  }
-  if (path === "/admin") {
-    return adminToken
-      ? <AdminDashboardPage token={adminToken} navigate={navigate} onLogout={logoutAdmin} />
-      : <AdminLoginPage navigate={navigate} onAuthenticated={adminAuthenticated} />;
-  }
-  return <PortalHome navigate={navigate} />;
+}
+
+export default function App() {
+  return (
+    <ServerProvider>
+      <ToastProvider>
+        <ServerBanner />
+        <Routes />
+      </ToastProvider>
+    </ServerProvider>
+  );
 }

@@ -12,7 +12,7 @@ export function useRoute() {
   const navigate = useCallback((nextPath: string, replace = false) => {
     if (replace) window.history.replaceState({}, "", nextPath);
     else window.history.pushState({}, "", nextPath);
-    setPath(nextPath);
+    setPath(window.location.pathname);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
