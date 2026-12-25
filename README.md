@@ -5,6 +5,9 @@
 EtherFace is a face-authentication platform with a **live head-turn liveness check**
 and a **tamper-evident audit ledger anchored on an EVM blockchain**.
 
+**Live demo:** https://etherface-eb4f3.containers.snapdeploy.app (free hosting: the
+first visit after a quiet spell shows a wake-up page for about a minute).
+
 - **Admin portal:** enroll members with one consented face sample, pause or restore
   access, re-capture or erase face templates, monitor every sign-in attempt, and
   anchor the audit ledger on-chain.
@@ -34,13 +37,14 @@ and a **tamper-evident audit ledger anchored on an EVM blockchain**.
 ## Architecture
 
 ```
-Browser ──► Vercel (static UI, /api/* proxied) ─┐
-       └──► Render (Docker: FastAPI + built UI) ◄┘
+Browser ──► Docker container (SnapDeploy or Render): FastAPI API + built React UI
                     │            │
                     │            └── ContentRegistry contract
                     │                (embedded EVM / Hardhat / testnet)
                     └── PostgreSQL (Neon) or SQLite
 ```
+
+The old Vercel address redirects to the live container (`frontend/vercel.json`).
 
 | Path | Contents |
 | --- | --- |
