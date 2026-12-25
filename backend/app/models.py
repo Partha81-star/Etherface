@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
@@ -65,7 +65,7 @@ class VerificationRecord(Base):
     post_id: Mapped[int] = mapped_column(ForeignKey("posts.id"), nullable=False)
     content_hash: Mapped[str] = mapped_column(String(66), nullable=False)
     tx_hash: Mapped[str] = mapped_column(String(66), nullable=False)
-    block_number: Mapped[int] = mapped_column(nullable=False)
+    block_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
     contract_address: Mapped[str] = mapped_column(String(42), nullable=False)
     verified_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utc_now, nullable=False
@@ -210,8 +210,9 @@ class ChainAnchor(Base):
     ledger_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     head_hash: Mapped[str] = mapped_column(String(66), nullable=False)
     tx_hash: Mapped[str] = mapped_column(String(66), nullable=False)
-    block_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    chain_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    block_number: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # Chain IDs exceed 32 bits (the embedded EVM uses 131277322940537).
+    chain_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     network: Mapped[str] = mapped_column(String(80), nullable=False)
     contract_address: Mapped[str] = mapped_column(String(42), nullable=False)
     anchored_at: Mapped[datetime] = mapped_column(
