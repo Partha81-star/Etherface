@@ -1,175 +1,172 @@
-# EtherFace Identity Access
+# EtherFace · Identity Access
 
-EtherFace is a local-first face authentication demo with two separate portals:
+[![CI](https://github.com/Partha81-star/Etherface/actions/workflows/ci.yml/badge.svg)](https://github.com/Partha81-star/Etherface/actions/workflows/ci.yml)
 
-- **Admin portal:** sign in, register members, capture one consented face sample,
-  activate or deactivate access, and review authentication activity.
-- **Member portal:** enter a member ID, take a fresh face photo, and receive a
-  short-lived authenticated session when the face matches that member's template.
+EtherFace is a face-authentication platform with a **live head-turn liveness check**
+and a **tamper-evident audit ledger anchored on an EVM blockchain**.
 
-Face matching is one-to-one: EtherFace looks up the supplied member ID and compares
-the capture only with that member. Enrollment photos and login captures are processed
-in memory and discarded. SQLite stores the numerical face template, member record,
-sessions, and minimal audit history.
+- **Admin portal:** enroll members with one consented face sample, pause or restore
+  access, re-capture or erase face templates, monitor every sign-in attempt, and
+  anchor the audit ledger on-chain.
+- **Member portal:** enter a member ID, complete a live face scan (a straight photo
+  plus a random left/right head turn), and receive a short-lived session.
+- **Self-service demo:** visitors create a temporary `DEMO-XXXXX` identity with their
+  own face and try the full sign-in flow. Demo identities are erased after 24 hours.
 
-> This is a local demonstration, not production biometric security. A still-image
-> comparison has no liveness detection and can be spoofed with a photograph. Add
-> liveness, MFA, rate limiting at the edge, encryption, and formal biometric-data
-> governance before using this design for real access control.
+> EtherFace is a portfolio prototype. The head-turn challenge stops printed photos,
+> but it is not certified presentation-attack detection. Pair it with MFA before
+> protecting anything sensitive.
+
+## Features
+
+| Area | What it does |
+| --- | --- |
+| Face engine | OpenCV **YuNet** detection + **SFace** 128-d embeddings (Apache-2.0, CPU-only, no dlib build). dlib and MediaPipe remain as optional backends. |
+| Quality gate | Rejects faces that are too small, too dark, overexposed, blurry, side-on, or accompanied by other faces, with a specific fix for each. |
+| Liveness | Server-issued random challenge ("turn your head to your left/right"), verified from facial-landmark yaw across frames. A flat photo cannot produce the nose-to-eye shift. Modes: `off`, `optional`, `required`. |
+| One-to-one matching | Login compares the capture only with the claimed member's template. Failures never reveal whether an ID exists. |
+| Audit ledger | Every enrollment, status change, re-enrollment, erasure and sign-in is a SHA-256 hash-chained record. Editing any row breaks every hash after it. Records hold member IDs and outcome codes only. |
+| Blockchain anchoring | The ledger head hash is registered on the `ContentRegistry` Solidity contract. Verification recomputes the chain and checks each anchor on-chain. Works against Hardhat, a public testnet, or an embedded in-process EVM. |
+| Privacy | Photos are processed in memory and discarded. Members can be erased completely (template, sessions). Demo data expires automatically. |
+| Admin tools | Live stats, 7-day activity chart, attempts log with CSV export, member search and filters, re-enrollment flagging when the face model changes. |
+| Always-on deployment | Single container serves API + UI, Postgres (Neon) for durable data, keep-alive pinging, and a frontend that rides out cold starts with a "waking up" banner and automatic retries. |
+
+## Architecture
+
+```
+Browser ──► Vercel (static UI, /api/* proxied) ─┐
+       └──► Render (Docker: FastAPI + built UI) ◄┘
+                    │            │
+                    │            └── ContentRegistry contract
+                    │                (embedded EVM / Hardhat / testnet)
+                    └── PostgreSQL (Neon) or SQLite
+```
+
+| Path | Contents |
+| --- | --- |
+| `backend/app` | FastAPI app: auth, members, liveness, demo, ledger, chain, face engine |
+| `frontend/src` | React + TypeScript + Tailwind single-page app |
+| `chain` | Hardhat project with the `ContentRegistry` contract and tests |
+| `Dockerfile` | Production image (frontend build + Python runtime + face models) |
+| `render.yaml` | Render Blueprint for the free tier |
+| `.github/workflows` | CI (tests, lint, build, Docker smoke test) and keep-alive pinger |
+
+## Run locally (no Docker)
+
+Prerequisites: Python 3.12 and Node.js 22 or newer.
+
+```powershell
+# Terminal 1: API on http://localhost:8000
+cd backend
+py -3.12 -m venv .venv312
+.\.venv312\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv312\Scripts\python.exe scripts\download_models.py
+$env:DEMO_MODE = "1"
+.\.venv312\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+
+# Terminal 2: UI on http://localhost:5173 (proxies /api to the backend)
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. Default local admin: `admin@faceverify.local` / `admin123`.
+The default password is shown only while no `ADMIN_PASSWORD` is configured.
+
+Without a running Hardhat node the backend anchors to an embedded EVM automatically.
+To use a real local chain, run `npm install && npm run node` in `chain/` first. The
+backend deploys the contract to it on first use.
 
 ## Run with Docker
 
-Prerequisite: Docker Desktop with Compose v2.
-
 ```powershell
-cd 'C:\Users\parth\Desktop\EtherFace'
-docker compose up --build -d
-docker compose ps
+docker compose up --build
 ```
 
-Open:
+Open http://localhost:8000. This starts the app container and a Hardhat node.
 
-- Portal chooser: http://localhost:5173
-- Member login: http://localhost:5173/login
-- Admin portal: http://localhost:5173/admin
-- API documentation: http://localhost:8000/docs
-- API health: http://localhost:8000/health
-- Local Hardhat RPC: http://localhost:8545
+## Deployment (free)
 
-Default local admin credentials:
+The production setup costs nothing and keeps the prototype ready to use:
 
-```text
-Email:    admin@faceverify.local
-Password: admin123
-```
+| Piece | Service | Why |
+| --- | --- | --- |
+| App (API + UI) | **Render** free web service, Docker | Builds straight from GitHub on every push. |
+| Database | **Neon** free Postgres | Render's free disk is wiped on restart. Neon keeps members and the ledger. |
+| Keep-warm | **cron-job.org** or UptimeRobot + GitHub Actions | Free Render instances sleep after 15 idle minutes. A 10-minute ping keeps them awake (750 free hours/month covers one service). |
+| Static UI (optional) | **Vercel** | Instant page loads. `/api/*` is proxied to Render via `frontend/vercel.json`. |
 
-The default is only for local checking. Generate a replacement PBKDF2 password hash:
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Partha81-star/Etherface)
 
-```powershell
-docker compose run --rm --no-deps --entrypoint python backend -m app.auth_service
-```
+### One-time setup
 
-Put the output in a root `.env` file, keeping the value in single quotes because it
-contains dollar signs:
+1. **Neon:** sign in at [neon.tech](https://neon.tech) with GitHub, create a project
+   (region: Singapore or nearest), and copy the connection string
+   (`postgresql://…?sslmode=require`).
+2. **Render:** sign in at [render.com](https://render.com) with GitHub, then choose
+   **New → Blueprint** and select this repository. When prompted, paste the Neon
+   string into `DATABASE_URL` and choose an `ADMIN_PASSWORD`. Deploy.
+3. **Keep-alive:** create a free monitor at [cron-job.org](https://cron-job.org) or
+   [UptimeRobot](https://uptimerobot.com) for `https://<your-app>.onrender.com/health`
+   every 10 minutes. The `keep-alive` GitHub workflow is a backup. Set the repository
+   variable `APP_URL` if your Render URL differs from `https://etherface.onrender.com`.
+4. **Vercel (optional):** if the Render URL differs, update the two rewrite
+   destinations in `frontend/vercel.json`.
+
+### Permanent on-chain anchors (optional)
+
+The embedded EVM resets when the server restarts, and the UI says so. For permanent
+anchors, deploy the contract to a public testnet and configure:
 
 ```dotenv
-ADMIN_EMAIL=your-admin@example.com
-ADMIN_NAME=Your Administrator
-ADMIN_PASSWORD_HASH='pbkdf2_sha256$...'
+CHAIN_MODE=rpc
+RPC_URL=https://rpc-amoy.polygon.technology
+PRIVATE_KEY=<funded testnet key>
+CONTRACT_ADDRESS=<address from `npm run deploy:amoy` in chain/>
 ```
 
-Restart the backend after changing credentials:
+## Configuration
 
-```powershell
-docker compose up --build -d backend frontend
-```
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./face_verify.db` | SQLite or Postgres (`postgres://` and `postgresql://` are accepted) |
+| `ADMIN_EMAIL` / `ADMIN_NAME` | `admin@faceverify.local` | Admin identity |
+| `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` | local default `admin123` | Admin credential (hash with `python -m app.auth_service`) |
+| `FACE_BACKEND` | `auto` | `opencv_sface`, `face_recognition`, `mediapipe` |
+| `OPENCV_MATCH_SIMILARITY` | `0.40` | Minimum cosine similarity for an SFace match |
+| `LIVENESS_MODE` | `optional` | `off`, `optional`, `required` |
+| `DEMO_MODE` | `0` | Enable self-service demo identities |
+| `DEMO_MEMBER_TTL_HOURS` | `24` | Lifetime of demo identities |
+| `CHAIN_MODE` | `auto` | `auto`, `rpc`, `embedded`, `off` |
+| `RPC_URL` / `PRIVATE_KEY` / `CONTRACT_ADDRESS` | — | External chain settings |
+| `FRONTEND_ORIGIN` | `http://localhost:5173` | Extra CORS origins (comma-separated) |
 
-Useful lifecycle commands:
+## API overview
 
-```powershell
-docker compose logs -f
-docker compose restart
-docker compose down
-```
+Interactive docs: `/docs`. Main endpoints:
 
-`docker compose down` preserves the SQLite volume. Use `docker compose down -v`
-only when you intentionally want to delete every member, session, and audit record.
-
-## Application flow
-
-### Register a member
-
-1. Open `/admin` and sign in.
-2. Select **Register member**.
-3. Enter a unique member ID, name, email, and optional department.
-4. Use the camera or upload one clear front-facing face photo.
-5. Confirm that the member consented to biometric processing.
-6. Submit. The photo is discarded after the numerical template is stored.
-
-The member becomes active immediately. Duplicate IDs, emails, and already-enrolled
-faces are rejected. Images with zero or multiple detected faces are also rejected.
-
-### Authenticate a member
-
-1. Open `/login`.
-2. Enter the member ID assigned during enrollment.
-3. Capture a fresh image or use the upload fallback.
-4. Select **Authenticate and sign in**.
-5. A successful match opens the member account screen and creates a one-hour session.
-
-Failures return a generic response and do not reveal another member's identity.
-Deactivating a member immediately revokes their active sessions.
-
-## Run manually without Docker
-
-Use Python 3.11 and Node.js 22.13 or newer. Open three PowerShell terminals.
-
-### Terminal 1: local blockchain
-
-```powershell
-cd 'C:\Users\parth\Desktop\EtherFace\chain'
-npm.cmd install
-npm.cmd run node
-```
-
-### Terminal 2: deploy contract and start API
-
-Wait until Terminal 1 reports that Hardhat is listening, then run:
-
-```powershell
-cd 'C:\Users\parth\Desktop\EtherFace\chain'
-npm.cmd run deploy
-
-cd '..\backend'
-py -3.11 -m venv .venv311
-.\.venv311\Scripts\python.exe -m pip install -r requirements-dlib.txt
-.\.venv311\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
-```
-
-If dlib cannot build, use the MediaPipe demonstration fallback:
-
-```powershell
-.\.venv311\Scripts\python.exe -m pip install -r requirements.txt
-$env:FACE_BACKEND = 'mediapipe'
-.\.venv311\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
-```
-
-### Terminal 3: frontend
-
-```powershell
-cd 'C:\Users\parth\Desktop\EtherFace\frontend'
-npm.cmd install
-npm.cmd run dev
-```
+- `GET /health` (liveness probe), `GET /api/system/status` (database, face model, chain)
+- `POST /api/admin/login`, `GET /api/admin/overview`, `GET /api/admin/authentication-attempts`
+- `POST|GET /api/admin/members`, `PATCH …/{id}/status`, `POST …/{id}/face`, `DELETE …/{id}`
+- `POST /api/auth/challenge`, `POST /api/auth/face`, `GET /api/auth/me`, `GET /api/auth/me/activity`
+- `POST /api/demo/enroll`
+- `GET /api/admin/ledger`, `POST /api/admin/ledger/anchor`, `POST /api/admin/ledger/verify`
 
 ## Tests
 
 ```powershell
-cd 'C:\Users\parth\Desktop\EtherFace\backend'
-.\.venv\Scripts\python.exe -m pytest -q
-
-cd '..\chain'
-npm.cmd test
-
-cd '..\frontend'
-npm.cmd run build
+cd backend;  .\.venv312\Scripts\python.exe -m pytest -q
+cd chain;    npm test
+cd frontend; npm run lint; npm run build
 ```
 
-The backend suite uses an isolated ignored test database. The optional live-chain
-test remains behind the `RUN_CHAIN_TESTS=1` environment variable.
+CI runs all three plus a Docker build that boots the image and smoke-tests the API and UI.
 
 ## Privacy and security boundaries
 
-- Only members explicitly enrolled by an authenticated administrator are matched.
-- Login is member-ID plus face, not directory-wide face identification.
-- Login captures and enrollment photos are not retained as image files.
-- Face templates, access tokens, and match distances are never returned by member APIs.
-- Admin and member sessions are random opaque tokens stored as SHA-256 digests.
-- Admin passwords use PBKDF2-HMAC-SHA256 hashes; plaintext passwords are not stored.
-- Services bind to `127.0.0.1`, including Hardhat's unlocked development accounts.
-- The MediaPipe fallback is demo-grade and should not be treated as a production
-  recognition model.
-- No biometric image, template, member identity, or login event is written on-chain.
-
-The legacy consented-post and blockchain integrity endpoints remain available for
-the original provenance demo, but blockchain mutation now requires an admin session.
+- Only members enrolled by an administrator (or a consenting demo visitor) are matched.
+- Login is member ID plus face: one-to-one verification, never a directory-wide search.
+- Images are never written to disk. Templates, tokens and raw distances never leave member APIs.
+- Sessions are random opaque tokens stored as SHA-256 digests. Admin passwords use PBKDF2-HMAC-SHA256.
+- The audit ledger and on-chain anchors contain no names, emails, images or templates.
+- Rate limits apply per member ID and per client IP. Deactivation revokes sessions immediately.
