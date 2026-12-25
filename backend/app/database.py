@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import ssl
 from collections.abc import AsyncIterator
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
 
 from .config import get_settings
 
@@ -61,6 +63,12 @@ class Base(DeclarativeBase):
 
 settings = get_settings()
 _engine_url, _engine_kwargs = engine_options(settings.database_url)
+if os.getenv("DATABASE_NULL_POOL") == "1" and not _engine_url.startswith("sqlite"):
+    # One connection per session, no pool: used by the test suite, which runs
+    # requests on several event loops that pooled asyncpg connections cannot span.
+    _engine_kwargs = {"poolclass": NullPool, **{
+        key: value for key, value in _engine_kwargs.items() if key == "connect_args"
+    }}
 engine = create_async_engine(_engine_url, future=True, **_engine_kwargs)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 

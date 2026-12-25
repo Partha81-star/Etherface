@@ -394,7 +394,7 @@ def test_system_status_reports_components() -> None:
         status = client.get("/api/system/status")
         assert status.status_code == 200, status.text
         body = status.json()
-        assert body["database"] == "sqlite"
+        assert body["database"] in {"sqlite", "postgresql"}
         assert body["database_ok"] is True
         assert body["chain"]["mode"] == "embedded"
         assert body["liveness_mode"] == "optional"
