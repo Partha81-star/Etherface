@@ -49,7 +49,7 @@ def test_enroll_authenticate_deactivate_and_logout(monkeypatch) -> None:
     monkeypatch.setattr(
         access_api,
         "encode_face_with_box",
-        lambda _payload, require_single=True: face_result(),
+        lambda _payload, **_kwargs: face_result(),
     )
 
     with TestClient(app) as client:
@@ -128,7 +128,7 @@ def test_enroll_authenticate_deactivate_and_logout(monkeypatch) -> None:
 
 
 def test_enrollment_rejects_multiple_faces(monkeypatch) -> None:
-    def multiple(_payload, require_single=True):
+    def multiple(_payload, **_kwargs):
         raise MultipleFacesFoundError("Use an image containing exactly one clearly visible face.")
 
     monkeypatch.setattr(access_api, "encode_face_with_box", multiple)

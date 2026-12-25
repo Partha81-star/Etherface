@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.chain_service import ChainService
+from app.chain_service import ChainService, _embedded_web3
 from app.content_service import compute_post_hash
 from app.face_service import encode_face_with_box, find_best_match, serialize_encoding
 from app.main import app
@@ -101,3 +101,18 @@ def test_register_and_verify_against_local_chain() -> None:
     assert int(receipt["status"]) == 1
     assert record is not None
     assert record.metadata_uri == "face-verify-chain://tests/1"
+
+
+def test_embedded_chain_registers_and_verifies_hashes() -> None:
+    service = ChainService(web3=_embedded_web3(), mode="embedded")
+    content_hash = hashlib.sha256(b"etherface-embedded-test").digest()
+
+    receipt = service.register_hash(content_hash, "etherface://tests/embedded")
+    record = service.verify_hash(content_hash)
+
+    assert int(receipt["status"]) == 1
+    assert record is not None
+    assert record.metadata_uri == "etherface://tests/embedded"
+    assert service.verify_hash(hashlib.sha256(b"unknown").digest()) is None
+    assert service.info().connected is True
+    assert service.persistent is False
