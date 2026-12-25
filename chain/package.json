@@ -9,6 +9,7 @@
     "node": "hardhat node --hostname 0.0.0.0",
     "deploy": "hardhat run scripts/deploy.js --network localhost",
     "deploy:amoy": "hardhat run scripts/deploy.js --network amoy",
+    "export-artifact": "node scripts/export-artifact.js",
     "test": "hardhat test"
   },
   "devDependencies": {
