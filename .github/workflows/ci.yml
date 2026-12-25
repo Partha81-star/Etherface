@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Cache face models
+        uses: actions/cache@v4
+        with:
+          path: backend/models
+          key: face-models-${{ hashFiles('backend/app/model_manifest.py') }}
+      - run: pip install -r requirements-dev.txt
+      - run: python scripts/download_models.py
+      - run: python -m pytest -q
+
+  frontend:
+    name: Frontend lint & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
+
+  contracts:
+    name: Smart contract tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: chain
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: chain/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  docker:
+    name: Docker image smoke test
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: etherface:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run container
+        run: |
+          docker run -d --name etherface -p 8000:8000 -e DEMO_MODE=1 -e CHAIN_MODE=embedded etherface:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/health; then break; fi
+            sleep 2
+          done
+      - name: Smoke test API and UI
+        run: |
+          curl -fsS http://127.0.0.1:8000/api/system/status | tee status.json
+          python3 - <<'PY'
+          import json
+          status = json.load(open("status.json"))
+          assert status["database_ok"], status
+          assert status["face_model"].startswith("yunet"), status
+          assert status["chain"]["connected"], status
+          PY
+          curl -fsS http://127.0.0.1:8000/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:8000/admin/dashboard | grep -q '<div id="root">'
+      - name: Container logs
+        if: always()
+        run: docker logs etherface

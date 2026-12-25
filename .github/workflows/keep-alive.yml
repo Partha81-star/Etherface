@@ -1,0 +1,25 @@
+# Free Render instances sleep after 15 minutes without traffic. This pings the
+# app so it stays warm. GitHub runs schedules on a best-effort basis (delays are
+# common), so an external uptime monitor is recommended as the primary pinger.
+name: Keep alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping health endpoint
+        env:
+          APP_URL: ${{ vars.APP_URL || 'https://etherface.onrender.com' }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 60 "$APP_URL/health"; then exit 0; fi
+            echo "Attempt $attempt failed; retrying..."
+            sleep 20
+          done
+          exit 1

@@ -1,4 +1,5 @@
 .git
+.github
 **/.env
 **/__pycache__
 **/.pytest_cache
@@ -7,3 +8,10 @@
 **/artifacts
 **/cache
 **/*.db
+**/.venv*
+backend/models
+backend/tests
+backend/chain
+chain/types
+*.md
+!backend/seed_images/README.md

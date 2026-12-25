@@ -1,29 +1,32 @@
+# Render Blueprint: one free Docker web service (API + UI on one URL).
+# Data lives in an external Postgres (e.g. Neon free tier) because free Render
+# instances have no persistent disk. See README › Deployment.
 services:
   - type: web
-    name: etherface-backend
+    name: etherface
     runtime: docker
-    dockerfilePath: backend/Dockerfile
-    dockerContext: .
     plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /health
+    autoDeploy: true
     envVars:
       - key: DATABASE_URL
-        value: sqlite+aiosqlite:////data/face_verify.db
-      - key: SKIP_CHAIN_DEPLOY
-        value: "1"
-      - key: FACE_BACKEND
-        value: mediapipe
-      - key: FACE_MATCH_TOLERANCE
-        value: "0.6"
+        sync: false # paste the Neon connection string when prompted
+      - key: ADMIN_PASSWORD
+        sync: false # choose a strong admin password when prompted
       - key: ADMIN_EMAIL
         value: admin@faceverify.local
       - key: ADMIN_NAME
-        value: Local Administrator
+        value: EtherFace Administrator
+      - key: DEMO_MODE
+        value: "1"
+      - key: LIVENESS_MODE
+        value: optional
+      - key: FACE_BACKEND
+        value: opencv_sface
+      - key: CHAIN_MODE
+        value: embedded
       - key: FRONTEND_ORIGIN
         value: https://etherface.vercel.app
-      - key: ADMIN_PASSWORD_HASH
-        generateValue: false
-    disk:
-      name: etherface-data
-      mountPath: /data
-      sizeGB: 1

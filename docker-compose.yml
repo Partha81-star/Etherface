@@ -1,3 +1,6 @@
+# Local full stack: the EtherFace app (API + UI) and a Hardhat EVM node.
+#   docker compose up --build
+#   open http://localhost:8000
 services:
   hardhat-node:
     build:
@@ -14,46 +17,29 @@ services:
       timeout: 3s
       retries: 20
 
-  backend:
+  app:
     build:
       context: .
-      dockerfile: backend/Dockerfile
     environment:
-      DATABASE_URL: sqlite+aiosqlite:////data/face_verify.db
+      DATABASE_URL: ${DATABASE_URL:-sqlite+aiosqlite:////data/etherface.db}
       RPC_URL: http://hardhat-node:8545
-      CHAIN_ARTIFACT_PATH: /workspace/backend/chain/deployed_address.json
-      FACE_MATCH_TOLERANCE: ${FACE_MATCH_TOLERANCE:-0.6}
+      CHAIN_MODE: ${CHAIN_MODE:-auto}
+      CHAIN_ARTIFACT_PATH: /data/deployed_address.json
       FACE_BACKEND: ${FACE_BACKEND:-auto}
-      FRONTEND_ORIGIN: http://localhost:5173
-      ADMIN_NAME: ${ADMIN_NAME:-Local Administrator}
+      LIVENESS_MODE: ${LIVENESS_MODE:-optional}
+      DEMO_MODE: ${DEMO_MODE:-1}
+      FRONTEND_ORIGIN: http://localhost:8000,http://localhost:5173
+      ADMIN_NAME: ${ADMIN_NAME:-Administrator}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@faceverify.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
     volumes:
-      - face-verify-data:/data
-      - ./backend/seed_images:/workspace/backend/seed_images:ro
+      - etherface-data:/data
     depends_on:
       hardhat-node:
         condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  frontend:
-    build:
-      context: ./frontend
-    depends_on:
-      backend:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:5173:80"
 
 volumes:
-  face-verify-data:
+  etherface-data:

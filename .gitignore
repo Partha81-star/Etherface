@@ -3,12 +3,14 @@
 *.sqlite3
 __pycache__/
 .pytest_cache/
-.venv/
+.venv*/
 node_modules/
 dist/
 chain/artifacts/
 chain/cache/
 chain/types/
 backend/chain/deployed_address.json
+backend/models/
+backend/tests/no-static/
 frontend/src/chain/abi.json
 frontend/*.tsbuildinfo
