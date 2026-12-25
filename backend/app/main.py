@@ -1,62 +1,121 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import mimetypes
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .access_api import require_admin, router as access_router
+from .access_api import provider_label, require_admin, router as access_router
 from .chain_service import (
-    ChainService,
     ChainServiceError,
     HashAlreadyRegisteredError,
+    chain_info,
     explorer_url,
+    get_chain_service,
 )
-from .config import get_settings
+from .config import APP_VERSION, get_settings
 from .content_service import compute_post_hash, hash_hex
-from .database import get_session, init_db
+from .database import database_kind, get_session, init_db, ping_database
+from .demo_api import router as demo_router, run_housekeeping
 from .errors import AppError
-from .face_service import FaceServiceError, encode_face_with_box, find_best_match
+from .face_service import (
+    FaceServiceError,
+    active_provider,
+    encode_face_with_box,
+    face_model_version,
+    find_best_match,
+    match_threshold,
+    warm_up,
+)
+from .ledger_api import router as ledger_router
 from .models import AccessSession, Post, ScanLog, VerificationRecord
 from .schemas import (
     ChainRegisterResponse,
+    ChainStatus,
     ErrorResponse,
     FaceBox,
     OnChainRecord,
     PostResponse,
     ScanResponse,
+    SystemStatusResponse,
     VerificationStatusResponse,
 )
 
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# Hourly is plenty for 24-hour demo IDs, and it lets serverless Postgres (Neon)
+# scale to zero between visits instead of being woken every few minutes.
+HOUSEKEEPING_INTERVAL_SECONDS = 3600
 settings = get_settings()
+logger = logging.getLogger("etherface")
+STARTED_AT = time.monotonic()
+
+
+async def housekeeping_loop() -> None:
+    while True:
+        try:
+            await run_housekeeping()
+        except Exception:  # noqa: BLE001 - keep the loop alive
+            logger.exception("Housekeeping failed")
+        await asyncio.sleep(HOUSEKEEPING_INTERVAL_SECONDS)
+
+
+async def warm_up_services() -> None:
+    try:
+        provider = await asyncio.to_thread(warm_up)
+        logger.info("Face backend ready: %s", provider)
+    except Exception:  # noqa: BLE001 - surfaced through /api/system/status
+        logger.exception("Face backend warm-up failed")
+    try:
+        info = await asyncio.to_thread(chain_info)
+        logger.info("Chain: mode=%s connected=%s network=%s", info.mode, info.connected, info.network)
+    except Exception:  # noqa: BLE001
+        logger.exception("Chain warm-up failed")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await init_db()
+    tasks = [
+        asyncio.create_task(housekeeping_loop()),
+        asyncio.create_task(warm_up_services()),
+    ]
     yield
+    for task in tasks:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(
     title="EtherFace Access API",
-    version="2.0.0",
-    description="Admin-managed local face enrollment and member authentication.",
+    version=APP_VERSION,
+    description=(
+        "Admin-managed face enrollment, liveness-checked member authentication and a "
+        "tamper-evident audit ledger anchored on an EVM blockchain."
+    ),
     lifespan=lifespan,
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.frontend_origin.split(",")],
+    allow_origins=[origin.strip() for origin in settings.frontend_origin.split(",") if origin.strip()],
+    allow_origin_regex=r"https://etherface[a-z0-9-]*\.vercel\.app",
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["*"],
 )
 
@@ -78,6 +137,8 @@ async def validation_error_handler(_: Request, exc: RequestValidationError) -> J
 
 
 app.include_router(access_router)
+app.include_router(demo_router)
+app.include_router(ledger_router)
 
 
 def post_response(post: Post) -> PostResponse:
@@ -100,7 +161,26 @@ async def require_post(post_id: int, session: AsyncSession) -> Post:
 
 @app.get("/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok"}
+    return {"status": "ok", "version": APP_VERSION}
+
+
+@app.get("/api/system/status", response_model=SystemStatusResponse)
+async def system_status() -> SystemStatusResponse:
+    database_ok = await ping_database()
+    info = await asyncio.to_thread(chain_info)
+    provider = await asyncio.to_thread(active_provider)
+    return SystemStatusResponse(
+        status="ok" if database_ok else "degraded",
+        version=APP_VERSION,
+        database=database_kind(),
+        database_ok=database_ok,
+        face_backend=provider_label(provider),
+        face_model=face_model_version(provider),
+        liveness_mode=settings.liveness_mode,
+        demo_mode=settings.demo_mode,
+        chain=ChainStatus(**info.__dict__),
+        uptime_seconds=int(time.monotonic() - STARTED_AT),
+    )
 
 
 @app.get("/api/posts", response_model=list[PostResponse])
@@ -139,7 +219,7 @@ async def scan(
         raise AppError(str(exc), "FACE_NOT_FOUND", 400) from exc
 
     posts = list((await session.scalars(select(Post))).all())
-    match = find_best_match(face.encoding, posts, settings.face_match_tolerance)
+    match = find_best_match(face.encoding, posts, provider=face.provider)
     if match is None:
         session.add(ScanLog(provider=face.provider, status="no_match"))
         await session.commit()
@@ -163,7 +243,7 @@ async def scan(
     return ScanResponse(
         match=post_response(post),
         distance=distance,
-        tolerance=settings.face_match_tolerance,
+        tolerance=match_threshold(face.provider),
         face_provider=face.provider,
         face_box=FaceBox(
             top=top,
@@ -192,11 +272,11 @@ async def register_post(
     except OSError as exc:
         raise AppError("The local post image cannot be read.", "IMAGE_NOT_FOUND", 404) from exc
 
-    chain = ChainService()
     metadata_uri = f"face-verify-chain://posts/{post.id}"
     try:
+        chain = await asyncio.to_thread(get_chain_service)
         receipt = await asyncio.to_thread(chain.register_hash, content_hash, metadata_uri)
-        chain_id = await asyncio.to_thread(lambda: chain.web3.eth.chain_id)
+        chain_id = await asyncio.to_thread(lambda: chain.chain_id)
     except HashAlreadyRegisteredError as exc:
         raise AppError(str(exc), "HASH_ALREADY_REGISTERED", 409) from exc
     except ChainServiceError as exc:
@@ -258,7 +338,8 @@ async def verification_status(
 
     registered_hash = bytes.fromhex(latest.content_hash.removeprefix("0x"))
     try:
-        on_chain = await asyncio.to_thread(ChainService().verify_hash, registered_hash)
+        chain = await asyncio.to_thread(get_chain_service)
+        on_chain = await asyncio.to_thread(chain.verify_hash, registered_hash)
     except ChainServiceError as exc:
         raise AppError(str(exc), "CHAIN_UNAVAILABLE", 503) from exc
 
@@ -281,3 +362,24 @@ async def verification_status(
         on_chain_record=on_chain_record,
         status="verified" if verified else "mismatch",
     )
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve the built React app and fall back to index.html for client routes."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or path.startswith(("api/", "api\\")):
+                raise
+            response = await super().get_response("index.html", scope)
+        if path.startswith("assets/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif response.media_type == "text/html":
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+if (settings.static_dir / "index.html").is_file():
+    app.mount("/", SPAStaticFiles(directory=settings.static_dir, html=True), name="frontend")

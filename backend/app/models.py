@@ -4,12 +4,38 @@ from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
 from .database import Base
 
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class UTCDateTime(TypeDecorator):
+    """A timestamp that is always stored as UTC and always read back timezone-aware.
+
+    SQLite has no timezone type and returns naive values, which browsers would
+    misread as local time. Postgres ``timestamptz`` already behaves this way.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, _dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value: datetime | None, _dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class Post(Base):
@@ -20,7 +46,7 @@ class Post(Base):
     caption: Mapped[str] = mapped_column(Text)
     author: Mapped[str] = mapped_column(String(255))
     source_url: Mapped[str] = mapped_column(String(2048))
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    timestamp: Mapped[datetime] = mapped_column(UTCDateTime())
     face_encoding: Mapped[bytes] = mapped_column(LargeBinary)
 
     verifications: Mapped[list["VerificationRecord"]] = relationship(
@@ -42,7 +68,7 @@ class VerificationRecord(Base):
     block_number: Mapped[int] = mapped_column(nullable=False)
     contract_address: Mapped[str] = mapped_column(String(42), nullable=False)
     verified_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, nullable=False
+        UTCDateTime(), default=utc_now, nullable=False
     )
     status: Mapped[str] = mapped_column(String(32), default="confirmed", nullable=False)
     distance: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -62,7 +88,7 @@ class ScanLog(Base):
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     scanned_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, nullable=False
+        UTCDateTime(), default=utc_now, nullable=False
     )
 
 
@@ -84,19 +110,23 @@ class Member(Base):
     encoding_version: Mapped[str] = mapped_column(String(80), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     consent_confirmed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, nullable=False
+        UTCDateTime(), default=utc_now, nullable=False
     )
     enrolled_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, nullable=False
+        UTCDateTime(), default=utc_now, nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+        UTCDateTime(), default=utc_now, onupdate=utc_now, nullable=False
     )
     last_authenticated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
+        UTCDateTime(), nullable=True
     )
     successful_auth_count: Mapped[int] = mapped_column(
         Integer, default=0, nullable=False
+    )
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        UTCDateTime(), nullable=True
     )
 
 
@@ -117,8 +147,10 @@ class AuthenticationAttempt(Base):
     face_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
     failure_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     attempted_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, nullable=False
+        UTCDateTime(), default=utc_now, nullable=False
     )
+    liveness: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    match_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class AccessSession(Base):
@@ -137,9 +169,51 @@ class AccessSession(Base):
     )
     subject: Mapped[str] = mapped_column(String(320), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, nullable=False
+        UTCDateTime(), default=utc_now, nullable=False
     )
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
+        UTCDateTime(), nullable=True
+    )
+
+
+class LedgerEvent(Base):
+    """Append-only, hash-chained audit event. Holds member IDs only, never names or biometrics."""
+
+    __tablename__ = "ledger_events"
+    __table_args__ = (
+        Index("idx_ledger_events_sequence", "sequence", unique=True),
+        Index("idx_ledger_events_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+    prev_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utc_now, nullable=False
+    )
+
+
+class ChainAnchor(Base):
+    """A ledger head hash registered on the ContentRegistry contract."""
+
+    __tablename__ = "chain_anchors"
+    __table_args__ = (
+        Index("idx_chain_anchors_ledger_sequence", "ledger_sequence"),
+        Index("idx_chain_anchors_head_hash", "head_hash", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ledger_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    head_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    tx_hash: Mapped[str] = mapped_column(String(66), nullable=False)
+    block_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    chain_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    network: Mapped[str] = mapped_column(String(80), nullable=False)
+    contract_address: Mapped[str] = mapped_column(String(42), nullable=False)
+    anchored_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utc_now, nullable=False
     )

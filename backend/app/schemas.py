@@ -100,6 +100,9 @@ class MemberResponse(BaseModel):
     enrolled_at: datetime
     last_authenticated_at: datetime | None
     successful_auth_count: int
+    is_demo: bool = False
+    expires_at: datetime | None = None
+    needs_reenrollment: bool = False
 
 
 class MemberListResponse(BaseModel):
@@ -116,11 +119,25 @@ class FaceAuthenticationResponse(SessionResponse):
     member: MemberResponse
     authenticated_at: datetime
     match_score: float = Field(ge=0, le=1)
+    match_threshold: float = Field(ge=0, le=1)
+    liveness: str
+    assurance: str
+
+
+class LivenessChallengeRequest(BaseModel):
+    member_code: str = Field(min_length=1, max_length=40)
+
+
+class LivenessChallengeResponse(BaseModel):
+    challenge_id: str
+    direction: str
+    expires_at: datetime
 
 
 class CurrentMemberResponse(BaseModel):
     member: MemberResponse
     session_expires_at: datetime
+    session_started_at: datetime
 
 
 class AuthenticationAttemptResponse(BaseModel):
@@ -129,6 +146,15 @@ class AuthenticationAttemptResponse(BaseModel):
     member_code: str | None
     member_name: str | None
     attempted_at: datetime
+    failure_code: str | None = None
+    liveness: str | None = None
+    match_score: float | None = None
+
+
+class DailyActivity(BaseModel):
+    day: str
+    success: int
+    failed: int
 
 
 class AdminOverviewResponse(BaseModel):
@@ -136,13 +162,108 @@ class AdminOverviewResponse(BaseModel):
     active_members: int
     authentications_today: int
     successful_today: int
+    demo_members: int = 0
+    liveness_verified_today: int = 0
+    needs_reenrollment: int = 0
     recent_attempts: list[AuthenticationAttemptResponse]
+    daily_activity: list[DailyActivity] = []
 
 
 class PublicSummaryResponse(BaseModel):
     active_members: int
     face_backend: str
     authentication_mode: str = "member_id_and_face"
+    liveness_mode: str = "optional"
+    demo_mode: bool = False
+    admin_demo_credentials: bool = False
+
+
+class ChainStatus(BaseModel):
+    mode: str
+    connected: bool
+    network: str | None
+    chain_id: int | None
+    contract_address: str | None
+    persistent: bool
+    detail: str | None = None
+
+
+class SystemStatusResponse(BaseModel):
+    status: str
+    version: str
+    database: str
+    database_ok: bool
+    face_backend: str
+    face_model: str
+    liveness_mode: str
+    demo_mode: bool
+    chain: ChainStatus
+    uptime_seconds: int
+
+
+class DemoEnrollmentResponse(BaseModel):
+    member_code: str
+    display_name: str
+    expires_at: datetime
+    replaced_previous: bool = False
+
+
+class LedgerEventResponse(BaseModel):
+    sequence: int
+    event_type: str
+    payload: dict
+    prev_hash: str
+    event_hash: str
+    created_at: datetime
+    anchored: bool = False
+
+
+class ChainAnchorResponse(BaseModel):
+    ledger_sequence: int
+    head_hash: str
+    tx_hash: str
+    block_number: int
+    chain_id: int
+    network: str
+    contract_address: str
+    anchored_at: datetime
+    explorer_url: str | None = None
+    status: str = "unknown"
+
+
+class LedgerIntegrity(BaseModel):
+    valid: bool
+    checked: int
+    first_invalid_sequence: int | None
+    reason: str | None
+
+
+class LedgerResponse(BaseModel):
+    total_events: int
+    head_sequence: int | None
+    head_hash: str | None
+    integrity: LedgerIntegrity
+    unanchored_events: int
+    events: list[LedgerEventResponse]
+    anchors: list[ChainAnchorResponse]
+    chain: ChainStatus
+
+
+class AnchorVerification(BaseModel):
+    ledger_sequence: int
+    head_hash: str
+    status: str
+    detail: str
+
+
+class LedgerVerificationResponse(BaseModel):
+    integrity: LedgerIntegrity
+    anchors: list[AnchorVerification]
+    verified_at: datetime
+
+
+class MemberActivityResponse(BaseModel):
+    items: list[AuthenticationAttemptResponse]
 
 
 class MessageResponse(BaseModel):
