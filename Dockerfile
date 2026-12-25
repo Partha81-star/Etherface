@@ -33,6 +33,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STATIC_DIR=/app/static \
     DATABASE_URL=sqlite+aiosqlite:////data/etherface.db \
     DEFAULT_DATABASE_URL=sqlite+aiosqlite:////data/etherface.db \
+    DEMO_MODE=1 \
+    LIVENESS_MODE=optional \
+    FACE_BACKEND=opencv_sface \
+    CHAIN_MODE=embedded \
     OMP_NUM_THREADS=2 \
     PORT=8000
 
